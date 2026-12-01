@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "contourcam"
+version = "0.1.0"
+description = "ContourCAM converts drawings and patterns into machine toolpaths and G-code"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+license = "GPL-3.0-or-later"
+license-files = ["license"]
+dependencies = [
+    "PyQt5>=5.15.11,<6",
+    "PyOpenGL>=3.1.9,<4",
+    "configobj>=5.0.9,<6",
+]
+
+[project.scripts]
+contourcam = "dxf2gcode.cli:main"
+dxf2gcode = "dxf2gcode.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "source"}
+py-modules = ["dxf2gcode_ui5", "dxf2gcode_images5_rc"]
+
+[tool.setuptools.packages.find]
+where = ["source"]
+include = ["dxf2gcode*"]
+
+[tool.setuptools.package-data]
+dxf2gcode = ["i18n/*.qm", "i18n/*.ts"]
