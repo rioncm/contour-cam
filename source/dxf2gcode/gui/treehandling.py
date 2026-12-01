@@ -569,6 +569,35 @@ class TreeHandler(QWidget):
                     if real_shape and (not real_shape.isDisabled() or includeDisableds):
                         real_layer.exp_order_complete.append(real_layer.shapes.index(real_shape))  # Create the export order list with the shapes & custom gcode numbers (eg [5, 3, 2, 4, 0, 1])
 
+    def updateDeterministicOrder(self):
+        """Apply explicit strategies while retaining custom-code/disabled slots."""
+        model = self.layer_item_model
+        was_blocked = model.blockSignals(True)
+        try:
+            rows = [model.takeRow(0) for _ in range(model.rowCount())]
+            by_layer = {id(toPyObject(row[0].data(LAYER_OBJECT))): row for row in rows}
+            for layer in self.layers_list:
+                row = by_layer[id(layer)]
+                item = row[0]
+                children = [item.takeRow(0) for _ in range(item.rowCount())]
+                movable = {}
+                slots = []
+                for index, child in enumerate(children):
+                    obj = child[0].data(SHAPE_OBJECT)
+                    if isValid(obj):
+                        shape = toPyObject(obj).shapeobj
+                        if shape.nr in layer.exp_order:
+                            movable[shape.nr] = child
+                            slots.append(index)
+                for index, nr in zip(slots, layer.exp_order):
+                    children[index] = movable[nr]
+                for child in children:
+                    item.appendRow(child)
+                model.appendRow(row)
+        finally:
+            model.blockSignals(was_blocked)
+        self.updateExportOrder()
+
     def updateTreeViewOrder(self):
         """
         Update the Layer TreeView order according to the exp_order list

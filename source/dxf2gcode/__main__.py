@@ -46,6 +46,7 @@ from dxf2gcode.core.linegeo import LineGeo
 from dxf2gcode.core.point import Point
 from dxf2gcode.core.project import Project
 from dxf2gcode.dxfimport.importer import ReadDXF
+from dxf2gcode.svgimport.importer import ReadSVG
 from dxf2gcode.globals.config import MyConfig
 from dxf2gcode.globals.helperfunctions import qstr_encode, str_decode, str_encode
 from dxf2gcode.globals.logger import LoggerClass
@@ -55,6 +56,7 @@ from dxf2gcode.gui.popupdialog import PopUpDialog
 from dxf2gcode.gui.treehandling import TreeHandler
 from dxf2gcode.postpro.postprocessor import MyPostProcessor
 from dxf2gcode.postpro.tspoptimisation import TspOptimization
+from dxf2gcode.postpro.ordering import order_paths, STRATEGIES
 
 from PyQt5.QtWidgets import QMainWindow, QGraphicsView, QFileDialog, QApplication, QMessageBox
 from PyQt5.QtGui import QSurfaceFormat
@@ -369,8 +371,8 @@ class MainWindow(QMainWindow):
         """
         Optimize the tool path, then export the shapes
         """
-        self.optimizeTSP()
-        self.exportShapes()
+        if self.optimizeTSP() is not False:
+            self.exportShapes()
 
     def updateExportRoute(self):
         """
@@ -392,6 +394,21 @@ class MainWindow(QMainWindow):
         Method is called to optimize the order of the shapes. This is performed
         by solving the TSP Problem.
         """
+        strategy = g.config.vars.Route_Optimisation['strategy']
+        if strategy != 'tsp':
+            self.TreeHandler.updateExportOrder()
+            try:
+                order_paths(self.layerContents, self.shapes, strategy,
+                            g.config.vars.Route_Optimisation['first_layer'])
+            except ValueError as error:
+                if g.quiet:
+                    raise
+                QMessageBox.warning(self, "Optimization", str(error))
+                return False
+            self.TreeHandler.updateDeterministicOrder()
+            self.updateExportRoute()
+            return True
+
         self.setCursor(QtCore.Qt.WaitCursor)
         self.app.processEvents()
 
@@ -748,8 +765,9 @@ class MainWindow(QMainWindow):
         self.filename, _ = getOpenFileName(self,
                                            title,
                                            g.config.vars.Paths['import_dir'],
-                                           self.tr("All supported files (*.dxf *.DXF *.ps *.PS *.pdf *.PDF *%s);;"
+                                           self.tr("All supported files (*.dxf *.DXF *.svg *.SVG *.ps *.PS *.pdf *.PDF *%s);;"
                                                    "DXF files (*.dxf *.DXF);;"
+                                                   "SVG files (*.svg *.SVG);;"
                                                    "PS files (*.ps *.PS);;"
                                                    "PDF files (*.pdf *.PDF);;"
                                                    "Project files (*%s);;"
@@ -859,7 +877,15 @@ class MainWindow(QMainWindow):
 
         logger.info(self.tr('Loading file: %s') % self.filename)
 
-        self.valuesDXF = ReadDXF(self.filename)
+        try:
+            self.valuesDXF = (ReadSVG(self.filename) if ext.lower() == ".svg"
+                              else ReadDXF(self.filename))
+        except (ValueError, OSError) as error:
+            self.unsetCursor()
+            if g.quiet:
+                raise
+            QMessageBox.critical(self, "Import failed", str(error))
+            return False
 
         # Output the information in the text window
         logger.info(self.tr('Loaded layers: %s') % len(self.valuesDXF.layers))
@@ -1194,7 +1220,12 @@ if __name__ == "__main__":
                         dest="quiet", help="no GUI")
 #    parser.add_option("-v", "--verbose",
 #                      action = "store_true", dest = "verbose")
+    parser.add_argument('--strategy', choices=STRATEGIES,
+                        help='optimize before export using this ordering strategy')
+    parser.add_argument('--first-layer', help='exact layer name for layer-first strategies')
     options = parser.parse_args()
+    if (options.strategy or options.first_layer) and not options.filename:
+        parser.error('--strategy and --first-layer require an input file')
     g.quiet = options.quiet
 
     # (options, args) = parser.parse_args()
@@ -1205,7 +1236,14 @@ if __name__ == "__main__":
 
     if options.filename is not None:
         window.filename = str_decode(options.filename)
-        window.load()
+        if not window.load():
+            Log.remove_window_logger()
+            sys.exit(1)
+        if options.first_layer is not None:
+            g.config.vars.Route_Optimisation['first_layer'] = options.first_layer
+        if options.strategy:
+            g.config.vars.Route_Optimisation['strategy'] = options.strategy
+            window.optimizeTSP()
 
     if options.export_filename is not None:
         window.exportShapes(None, options.export_filename)

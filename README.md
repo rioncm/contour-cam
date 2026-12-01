@@ -2,7 +2,8 @@
 
 ContourCAM converts drawings and patterns into machine toolpaths and G-code.
 Its format-neutral name reflects the project's direction beyond DXF-only inputs.
-The current application supports DXF and external-tool-based PDF/PostScript import.
+The application supports direct DXF and SVG import, plus external-tool-based
+PDF/PostScript import.
 
 ## Original project
 
@@ -72,3 +73,61 @@ The package and primary command are `contourcam`. The `dxf2gcode` command remain
 available as a compatibility alias. Internal Python modules, `.d2g` project-file
 headers, and historical build scripts retain their upstream names for compatibility.
 The local checkout directory is still `dxf-to-gcode`, as shown in the run commands.
+
+## SVG import
+
+Open `.svg` files from the file picker or pass them to `uv run contourcam`.
+[svgelements](https://github.com/meerk40t/svgelements) handles SVG path parsing,
+transforms, and viewport scaling. Supported geometry includes paths, lines,
+polylines, polygons, rectangles (including rounded corners), circles, and ellipses.
+Each path subpath becomes a separate open or closed contour.
+
+Physical dimensions and `viewBox` scaling are converted to millimeters, with
+unitless/pixel dimensions interpreted at 96 pixels per inch. Y is flipped about
+the document's lower edge to produce CAM coordinates. Curves are adaptively
+approximated with line segments using the configured import fitting tolerance
+(in millimeters for SVG); stroke width is not expanded into an outline.
+
+Groups become layers using their Inkscape label or group ID, with ungrouped
+geometry on layer `0`. Nested named groups select their own layer. Hidden
+geometry is excluded. Text, raster images, clones (`use`), symbols, stylesheets,
+clipping, masks, and filters are rejected explicitly; convert them to plain
+vector paths before importing. This is an outline importer, not a rendered-image
+tracer or fill/hatch generator.
+
+## Ordering strategies
+
+In **Options → Configuration → Output settings**, select the ordering strategy,
+then use **Optimize paths** or **Optimize and export**. The existing `tsp`
+strategy remains the default.
+
+| Strategy | Behavior |
+| --- | --- |
+| `center_out` | Within each layer, order enabled shapes nearest the drawing center first. |
+| `edge_in` | Within each layer, order enabled shapes farthest from the drawing center first. |
+| `layer_first_center_out` | Complete the named layer first, using center-out within it and each remaining layer. |
+| `layer_first_edge_in` | Complete the named layer first, using edge-in within it and each remaining layer. |
+| `layer_number` | Sort layers by the first integer in their names (2 before 10), retaining shape order. |
+
+The drawing center is the center of the combined bounding box of enabled shapes
+on non-break layers. Each shape's distance is measured from its bounding-box
+center. Equal-distance shapes retain their previous order. Layer-first strategies
+require the exact layer name in **First layer**; other layers retain their current
+order. Unnumbered layers follow numbered layers, preserving their relative order.
+
+These explicit ordering strategies apply to all enabled shapes, independently of
+the TSP checkboxes. Custom G-code rows and disabled shapes retain their tree slots;
+break layers retain their positions and continue to provide tabs. Layer boundaries
+are preserved. Center-out/edge-in do not imply inner-contour/outer-contour nesting
+or shortest travel distance.
+
+For command-line conversion, `--strategy` explicitly optimizes before export:
+
+```sh
+uv run contourcam --quiet drawing.svg --strategy center_out --export output.ngc
+uv run contourcam --quiet drawing.svg --strategy layer_first_edge_in --first-layer "Layer 2" --export output.ngc
+uv run contourcam --quiet drawing.dxf --strategy layer_number --export output.ngc
+```
+
+The same offscreen/2D configuration requirement described above applies to quiet
+conversion. Without `--strategy`, command-line export retains the current order.

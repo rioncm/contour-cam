@@ -179,6 +179,8 @@ CONFIG_SPEC = str('''
     drag_angle = float(min = 0, max = 360, default = 20)
 
     [Route_Optimisation]
+    strategy = option('tsp', 'center_out', 'edge_in', 'layer_first_center_out', 'layer_first_edge_in', 'layer_number', default = 'tsp')
+    first_layer = string(default = '')
     # If enabled, it will by default check the TSP for all the shapes in the treeview.
     # If disabled and no shape is checked for TSP optimisation in the listbox, the export order will be as defined in the listbox.
     default_TSP = boolean(default = False)
@@ -534,6 +536,8 @@ class MyConfig(object):
             ])),
             ('Route_Optimisation', OrderedDict([
                 ('__section_title__', self.tr("Output settings")),
+                ('strategy', CfgComboBox(self.tr('Ordering strategy:'))),
+                ('first_layer', CfgLineEdit(self.tr('First layer (exact name, for layer-first strategies):'))),
                 ('default_TSP', CfgCheckBox(self.tr("By default enable the TSP optimization for ordering shapes (TSP = Travelling Salesman Problem)"))),
                 ('__subtitle__', CfgSubtitle(self.tr("TSP optimizer"))),
                 ('TSP_shape_order', CfgComboBox(self.tr('Optimizer behaviour:'))),
