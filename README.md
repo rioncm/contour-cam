@@ -63,9 +63,68 @@ programs configured in the application. DXF import does not need these programs.
 Retired installers and desktop-packaging files are preserved in
 [`archive/legacy-packaging/source/`](archive/legacy-packaging/source/); the
 [archive index](archive/README.md) explains each move and links to checksums.
-Native app bundle creation is not part of this migration. Qt UI/resource and
-translation maintenance tools remain in `source/` because uv does not replace
-them. See `source/README.txt` for upstream background and `license` for GPLv3.
+Qt UI/resource and translation maintenance tools remain in `source/` because uv
+does not replace them. See `source/README.txt` for upstream background and
+`license` for GPLv3.
+
+## Build a standalone binary
+
+`uv build` produces a Python wheel and source distribution, not a standalone
+executable. To bundle the application with Python and its dependencies, use
+[PyInstaller](https://pyinstaller.org/en/stable/usage.html). Install uv first,
+then run these commands from the repository root on the target operating system
+and CPU architecture. Build Windows executables on Windows, macOS binaries on
+macOS, and Linux binaries on Linux.
+
+### Library build
+
+```sh
+uv sync --locked
+uv run --locked --with pyinstaller python -m PyInstaller --noconfirm --clean --onedir --name contourcam --paths source --collect-all dxf2gcode --collect-all OpenGL --specpath build source/dxf2gcode.py
+```
+
+The command works in macOS/Linux shells and Windows PowerShell. PyInstaller is
+added for this invocation without changing `pyproject.toml` or `uv.lock`; its
+version is not pinned by the project lockfile. The collection options include
+the dynamically loaded application modules, translations, and OpenGL modules.
+Build intermediates and the generated spec file go in `build/`.
+
+## Mac App Build
+
+For a macOS `.app`, add `--windowed` to the `--onedir` command. This also produces
+`dist/contourcam.app`, which can be launched with `open dist/contourcam.app`.
+Signing, notarization, and installer creation are separate release steps.
+
+``` sh
+uv sync --locked
+uv run --locked --with pyinstaller python -m PyInstaller --noconfirm --clean --onedir --windowed --name contourcam --paths source --collect-all dxf2gcode --collect-all OpenGL --specpath build source/dxf2gcode.py
+```
+Move the `.app` file into your applications folder.
+
+Launch the result:
+
+```sh
+# macOS or Linux
+./dist/contourcam/contourcam
+```
+
+```powershell
+# Windows PowerShell
+.\dist\contourcam\contourcam.exe
+```
+
+Distribute the entire `dist/contourcam/` directory, including its supporting
+files. The receiving computer does not need Python or uv installed. For a single
+executable instead, replace `--onedir` with `--onefile` and use a different name,
+such as `--name contourcam-single`; the result is `dist/contourcam-single`
+(or `dist/contourcam-single.exe` on Windows).
+
+
+These are manual build instructions, not a platform-tested release pipeline.
+Before distributing a build, launch it on the target system, open a DXF and an
+SVG, and export G-code. The configuration and machine-profile setup above still
+applies. PDF/PostScript conversion still requires separately installed
+`pdftops` and `pstoedit`; they are not bundled by this command.
 
 ## Naming compatibility
 
@@ -77,6 +136,23 @@ The local checkout directory is still `dxf-to-gcode`, as shown in the run comman
 ## SVG import
 
 Open `.svg` files from the file picker or pass them to `uv run contourcam`.
+The GUI asks you to confirm **artwork width (X)** and **length (Y)** on import,
+in inches or millimeters. The dialog shows the SVG's declared dimensions,
+interpreted page size, and artwork bounds separately. Enter `77` and `81` with
+**inches** selected for a 77 × 81 inch pattern. These dimensions exclude page
+margins; width and length scale independently, so changing their ratio stretches
+the pattern. Cancel leaves the current drawing intact.
+
+The status bar shows the loaded artwork's bounding width and length in both
+inches and millimeters. These are artwork bounds, not machine travel limits or
+compensated toolpath extents. Saved `.d2g` projects retain the chosen SVG size.
+Quiet imports do not prompt and use the SVG's interpreted dimensions unless
+you provide an explicit size:
+
+```sh
+uv run contourcam --quiet svg/tessalated_topper.svg --svg-width 77 --svg-length 81 --svg-units in --strategy center_out --export /tmp/topper-77x81.ngc
+```
+
 [svgelements](https://github.com/meerk40t/svgelements) handles SVG path parsing,
 transforms, and viewport scaling. Supported geometry includes paths, lines,
 polylines, polygons, rectangles (including rounded corners), circles, and ellipses.
@@ -90,7 +166,9 @@ approximated with line segments using the configured import fitting tolerance
 
 Groups become layers using their Inkscape label or group ID, with ungrouped
 geometry on layer `0`. Nested named groups select their own layer. Hidden
-geometry is excluded. Text, raster images, clones (`use`), symbols, stylesheets,
+geometry is excluded. Simple stylesheets containing only fill/stroke appearance
+rules are accepted; CSS that controls geometry, visibility, or effects and complex
+CSS syntax are rejected. Text, raster images, clones (`use`), symbols,
 clipping, masks, and filters are rejected explicitly; convert them to plain
 vector paths before importing. This is an outline importer, not a rendered-image
 tracer or fill/hatch generator.
@@ -103,15 +181,29 @@ strategy remains the default.
 
 | Strategy | Behavior |
 | --- | --- |
-| `center_out` | Within each layer, order enabled shapes nearest the drawing center first. |
-| `edge_in` | Within each layer, order enabled shapes farthest from the drawing center first. |
+| `center_out` | Within each layer, follow an outward Archimedean spiral through enabled shape centers. |
+| `edge_in` | Follow the same spiral in reverse, from the edge inward, within each layer. |
 | `layer_first_center_out` | Complete the named layer first, using center-out within it and each remaining layer. |
 | `layer_first_edge_in` | Complete the named layer first, using edge-in within it and each remaining layer. |
 | `layer_number` | Sort layers by the first integer in their names (2 before 10), retaining shape order. |
 
 The drawing center is the center of the combined bounding box of enabled shapes
-on non-break layers. Each shape's distance is measured from its bounding-box
-center. Equal-distance shapes retain their previous order. Layer-first strategies
+on non-break layers. Each shape's bounding-box center is assigned to the nearest
+spiral winding at its polar angle, then ordered along the spiral. The outward
+guide starts on the positive X axis and winds counterclockwise; edge-in traverses
+it backward. This permits small inward moves instead of jumping across the
+drawing merely to maintain strictly increasing radius. Identical spiral positions
+and projection errors retain their previous order.
+
+**Spiral spacing per revolution** sets the radial distance between turns in
+drawing units. Set it to `0` for automatic spacing (the median nonzero diagonal
+of enabled contour bounding boxes). Smaller values create more closely spaced
+turns; larger values create fewer turns. The spiral guides contour order only:
+it adds no cutting geometry and does not reverse contours or relocate their
+start points. Gaps in a layer and transitions between layers can still require
+long travel moves.
+
+Layer-first strategies
 require the exact layer name in **First layer**; other layers retain their current
 order. Unnumbered layers follow numbered layers, preserving their relative order.
 

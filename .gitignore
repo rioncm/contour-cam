@@ -9,7 +9,9 @@ dist/
 logfile.txt
 doc
 dxf
+svg
 archive
+dnc_exports
 
 
 # Added by ignoreme from git.default

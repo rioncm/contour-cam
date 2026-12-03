@@ -61,6 +61,41 @@ def worker():
      print(strategy,[(l.name,l.exp_order) for l in window.layerContents],out.stat().st_size)
     print('Full SVG import, tree ordering, disabled/custom-code preservation, and exports passed.')
 
+    # Exercise the actual dimension dialog through GUI loading, then project reload.
+    from PyQt5.QtCore import QTimer
+    from dxf2gcode.gui.svgsize import SVGSizeDialog
+    dialogs = []
+    def accept_size(drawing, parent):
+        dialog = SVGSizeDialog(drawing, parent)
+        dialog.width.setValue(77)
+        dialog.length.setValue(81)
+        dialog.units.setCurrentIndex(1)
+        assert abs(dialog.width.value()-1955.8) < 1e-5
+        dialog.units.setCurrentIndex(0)
+        dialogs.append(dialog)
+        QTimer.singleShot(0, dialog.accept)
+        return dialog
+    main.SVGSizeDialog = accept_size
+    g.quiet = False
+    assert window.load()
+    assert len(dialogs) == 1
+    assert '77.000 × 81.000 in' in window.artwork_dimensions.text()
+    saved = window.d2g.export()
+    window.svg_size_mm = None
+    window.d2g.load(saved)
+    assert len(dialogs) == 1, 'Project reload must not prompt again'
+    assert window.svg_size_mm == (1955.8, 2057.4)
+    assert '77.000 × 81.000 in' in window.artwork_dimensions.text()
+    old_shapes = window.shapes
+    def cancel_size(drawing, parent):
+        dialog = SVGSizeDialog(drawing, parent)
+        QTimer.singleShot(0, dialog.reject)
+        return dialog
+    main.SVGSizeDialog = cancel_size
+    assert window.load() is False
+    assert window.shapes is old_shapes
+    print('Dimension confirmation, unit switching, project persistence, and cancellation passed.')
+
 
 if __name__ == '__main__':
     if '--worker' in sys.argv:

@@ -53,12 +53,13 @@ from dxf2gcode.globals.logger import LoggerClass
 from dxf2gcode.gui.aboutdialog import AboutDialog
 from dxf2gcode.gui.configwindow import ConfigWindow
 from dxf2gcode.gui.popupdialog import PopUpDialog
+from dxf2gcode.gui.svgsize import SVGSizeDialog
 from dxf2gcode.gui.treehandling import TreeHandler
 from dxf2gcode.postpro.postprocessor import MyPostProcessor
 from dxf2gcode.postpro.tspoptimisation import TspOptimization
 from dxf2gcode.postpro.ordering import order_paths, STRATEGIES
 
-from PyQt5.QtWidgets import QMainWindow, QGraphicsView, QFileDialog, QApplication, QMessageBox
+from PyQt5.QtWidgets import QMainWindow, QGraphicsView, QFileDialog, QApplication, QMessageBox, QLabel
 from PyQt5.QtGui import QSurfaceFormat
 from PyQt5 import QtCore
 getOpenFileName = QFileDialog.getOpenFileName
@@ -107,6 +108,8 @@ class MainWindow(QMainWindow):
         self.ui = Ui_MainWindow()
 
         self.ui.setupUi(self)
+        self.artwork_dimensions = QLabel('Artwork size: —')
+        self.statusBar().addPermanentWidget(self.artwork_dimensions)
         self.showMaximized()
 
         self.canvas = self.ui.canvas
@@ -137,6 +140,7 @@ class MainWindow(QMainWindow):
         self.filename = ""
 
         self.valuesDXF = None
+        self.svg_size_mm = None
         self.shapes = Shapes([])
         self.entityRoot = None
         self.layerContents = Layers([])
@@ -399,7 +403,8 @@ class MainWindow(QMainWindow):
             self.TreeHandler.updateExportOrder()
             try:
                 order_paths(self.layerContents, self.shapes, strategy,
-                            g.config.vars.Route_Optimisation['first_layer'])
+                            g.config.vars.Route_Optimisation['first_layer'],
+                            g.config.vars.Route_Optimisation['spiral_pitch'])
             except ValueError as error:
                 if g.quiet:
                     raise
@@ -742,6 +747,7 @@ class MainWindow(QMainWindow):
             g.config.update_tool_values()
             self.configuration_changed.emit()
             self.TreeHandler.updateToolParameters()
+            self.updateArtworkDimensions()
 
     def open(self):
         """
@@ -750,16 +756,22 @@ class MainWindow(QMainWindow):
         load the selected file.
         """
 
+        previous = (self.filename, self.svg_size_mm, self.cont_dx, self.cont_dy,
+                    self.cont_rotate, self.cont_scale)
         self.OpenFileDialog(self.tr("Open file"))
 
         # If there is something to load then call the load function callback
         if self.filename:
+            self.svg_size_mm = None
             self.cont_dx = 0.0
             self.cont_dy = 0.0
             self.cont_rotate = 0.0
             self.cont_scale = 1.0
 
-            self.load()
+            if self.load():
+                return
+        (self.filename, self.svg_size_mm, self.cont_dx, self.cont_dy,
+         self.cont_rotate, self.cont_scale) = previous
 
     def OpenFileDialog(self, title):
         self.filename, _ = getOpenFileName(self,
@@ -791,8 +803,6 @@ class MainWindow(QMainWindow):
                 return False  # cancelled
 
         self.setCursor(QtCore.Qt.WaitCursor)
-        self.setWindowTitle("ContourCAM - [%s]" % self.filename)
-        self.canvas.resetAll()
         self.app.processEvents()
 
         (name, ext) = os.path.splitext(self.filename)
@@ -877,15 +887,36 @@ class MainWindow(QMainWindow):
 
         logger.info(self.tr('Loading file: %s') % self.filename)
 
+        previous_metric = g.config.metric
         try:
-            self.valuesDXF = (ReadSVG(self.filename) if ext.lower() == ".svg"
-                              else ReadDXF(self.filename))
+            if ext.lower() == '.svg':
+                drawing = ReadSVG(self.filename, self.svg_size_mm)
+                if not g.quiet and plot:
+                    self.unsetCursor()
+                    dialog = SVGSizeDialog(drawing, self)
+                    if not dialog.exec_():
+                        g.config.metric = previous_metric
+                        g.config.update_tool_values()
+                        return False
+                    size = dialog.size_mm()
+                    drawing = ReadSVG(self.filename, size)
+                    self.svg_size_mm = size
+                    self.setCursor(QtCore.Qt.WaitCursor)
+                self.valuesDXF = drawing
+            else:
+                self.valuesDXF = ReadDXF(self.filename)
+                self.svg_size_mm = None
         except (ValueError, OSError) as error:
+            g.config.metric = previous_metric
+            g.config.update_tool_values()
             self.unsetCursor()
             if g.quiet:
                 raise
             QMessageBox.critical(self, "Import failed", str(error))
             return False
+
+        self.setWindowTitle("ContourCAM - [%s]" % self.filename)
+        self.canvas.resetAll()
 
         # Output the information in the text window
         logger.info(self.tr('Loaded layers: %s') % len(self.valuesDXF.layers))
@@ -925,6 +956,7 @@ class MainWindow(QMainWindow):
             self.canvas.show()
             self.canvas.setFocus()
         self.canvas.autoscale()
+        self.updateArtworkDimensions()
 
         # After all is plotted enable the Menu entities
         self.enableToolbarButtons()
@@ -932,6 +964,21 @@ class MainWindow(QMainWindow):
         self.automaticCutterCompensation()
 
         self.unsetCursor()
+
+    def updateArtworkDimensions(self):
+        if not self.shapes:
+            self.artwork_dimensions.setText('Artwork size: —')
+            return
+        for shape in self.shapes:
+            shape.calc_bounding_box()
+        width = max(s.BB.Pe.x for s in self.shapes) - min(s.BB.Ps.x for s in self.shapes)
+        length = max(s.BB.Pe.y for s in self.shapes) - min(s.BB.Ps.y for s in self.shapes)
+        if not g.config.metric:
+            width *= 25.4
+            length *= 25.4
+        self.artwork_dimensions.setText(
+            f'Artwork bounds (X × Y): {width / 25.4:.3f} × {length / 25.4:.3f} in'
+            f'  |  {width:.3f} × {length:.3f} mm')
 
     def reload(self):
         """
@@ -1223,9 +1270,22 @@ if __name__ == "__main__":
     parser.add_argument('--strategy', choices=STRATEGIES,
                         help='optimize before export using this ordering strategy')
     parser.add_argument('--first-layer', help='exact layer name for layer-first strategies')
+    parser.add_argument('--svg-width', type=float, help='finished SVG artwork width (X)')
+    parser.add_argument('--svg-length', type=float, help='finished SVG artwork length (Y)')
+    parser.add_argument('--svg-units', choices=('in', 'mm'), default='in',
+                        help='units for SVG artwork dimensions (default: in)')
     options = parser.parse_args()
     if (options.strategy or options.first_layer) and not options.filename:
         parser.error('--strategy and --first-layer require an input file')
+    if options.svg_width is not None or options.svg_length is not None:
+        import math
+        if (not options.filename or not options.filename.lower().endswith('.svg')
+                or options.svg_width is None or options.svg_length is None):
+            parser.error('--svg-width and --svg-length must be supplied together with an SVG file')
+        if any(not math.isfinite(v) or v <= 0 for v in (options.svg_width, options.svg_length)):
+            parser.error('SVG width and length must be finite and positive')
+        factor = 25.4 if options.svg_units == 'in' else 1
+        window.svg_size_mm = (options.svg_width * factor, options.svg_length * factor)
     g.quiet = options.quiet
 
     # (options, args) = parser.parse_args()

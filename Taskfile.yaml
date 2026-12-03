@@ -1,0 +1,15 @@
+version: '3'
+
+vars:
+  install_dir: '$HOME/Applications'
+
+tasks:
+
+  buildapp:
+    desc: Build a macOS app bundle
+    cmd: "uv run --locked --with pyinstaller python -m PyInstaller --noconfirm --clean --onedir --windowed --name contourcam \
+          --paths source --collect-all dxf2gcode --collect-all OpenGL --specpath build source/dxf2gcode.py"
+  
+  installapp:
+    desc: Install the app bundle
+    cmd: cp -R dist/contourcam.app {{.install_dir}}

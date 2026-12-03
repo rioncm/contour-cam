@@ -126,6 +126,7 @@ d2g.file = "''' + self.parent.filename + '''"
 d2g.point_tol = ''' + str(g.config.point_tolerance) + '''
 d2g.fitting_tol = ''' + str(g.config.fitting_tolerance) + '''
 d2g.scale = ''' + str(self.parent.cont_scale) + '''
+d2g.svg_size_mm = ''' + repr(self.parent.svg_size_mm) + '''
 d2g.rot = ''' + str(self.parent.cont_rotate) + '''
 d2g.wpzero_x = ''' + str(self.parent.cont_dx) + '''
 d2g.wpzero_y = ''' + str(self.parent.cont_dy) + '''
@@ -143,6 +144,7 @@ d2g.layers = ''' + str(layers)
         if version not in  Project.supported_versions:
             raise VersionMismatchError(match.group(), Project.version)
 
+        self.svg_size_mm = None
         execute(self, content)
 
         if compleet:
@@ -150,6 +152,7 @@ d2g.layers = ''' + str(layers)
             g.config.point_tolerance = self.point_tol
             g.config.fitting_tolerance = self.fitting_tol
             self.parent.cont_scale = self.scale
+            self.parent.svg_size_mm = self.svg_size_mm
             self.parent.cont_rotate = self.rot
             self.parent.cont_dx = self.wpzero_x
             self.parent.cont_dy = self.wpzero_y
